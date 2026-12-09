@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #111110;
+  --color-surface: #1a1a19;
+  --color-raised: #242422;
+  --color-hover: #2e2e2b;
+  --color-line: #2e2e2b;
+  --color-text: #efeee9;
+  --color-body: #dcdbd4;
+  --color-muted: #a3a29b;
+  --color-faint: #6e6d67;
+  --color-accent: #ffb020;
+  --color-ok: #4cc38a;
+  --color-err: #ff6b5e;
+  --font-sans: "Segoe UI", system-ui, sans-serif;
+  --font-mono: Consolas, ui-monospace, monospace;
+  --font-serif: Cambria, Georgia, serif;
+  --animate-slide: slide 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-notein: notein 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes slide { from { transform: translateX(40px); opacity: 0; } }
+@keyframes notein { from { transform: translateX(24px); opacity: 0; } }
+
+@layer base {
+  html { scrollbar-gutter: stable; }  /* page width stays put when the scrollbar comes and goes */
+  body { @apply bg-bg text-text font-sans text-sm leading-normal; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+  dialog { @apply bg-surface text-text; }
+  dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+}
+
+@layer components {
+  .btn { @apply inline-flex items-center gap-2 whitespace-nowrap rounded-lg border border-line bg-raised px-4 py-2 font-semibold hover:bg-hover disabled:opacity-55; }
+  .btn-sm { @apply px-3 py-1 text-[0.82rem]; }
+  .btn-primary { @apply border-accent bg-accent text-[#1a1405] hover:bg-[#ffc04d]; }
+  .icon-btn { @apply grid size-8 flex-none place-items-center rounded-full text-faint hover:bg-[#33332f] hover:text-text; }
+  .card { @apply rounded-xl border border-line bg-surface; }
+  .none { @apply py-3 text-[0.9rem] text-faint; }
+  .spin { @apply inline-block size-3.5 animate-spin rounded-full border-2 border-current border-r-transparent; }
+  .path { @apply mt-1.5 break-all font-mono text-xs text-muted; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}
