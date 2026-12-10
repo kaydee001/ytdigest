@@ -3,7 +3,7 @@ YouTube links and summarizes them with a local Ollama model; the React UI talks 
 
 Run:  python engine.py <data folder>   prints "READY <port> <token>" once it's listening.
 """
-import ctypes, hmac, json, os, re, secrets, shutil, sqlite3, subprocess, sys, threading, time, urllib.error, urllib.request
+import contextlib, ctypes, hmac, json, os, re, secrets, shutil, sqlite3, subprocess, sys, threading, time, urllib.error, urllib.request
 from xml.sax.saxutils import escape
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,6 +21,7 @@ OLLAMA_EXE = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / 
 # flash attention + 8-bit cache halve the memory for the transcript, so more of the model stays on the GPU
 OLLAMA_ENV = {"OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0"}
 NUM_CTX = 16384        # max context; Ollama's default is much smaller and would silently cut transcripts
+BATCH = 5              # videos fetched before summarizing them and fetching the next group
 MAX_CHARS = 48000      # ~12k tokens, leaves room in NUM_CTX for the prompt and the answer
 
 SCHEMA = {
@@ -39,7 +40,7 @@ videos, sources, settings = {}, [], {}  # in memory; every change is written to 
 lists = []      # the user's own playlists: {"id", "name", "video_ids"}; a video can be in several
 previews = {}   # url -> (name, entries) from /api/preview, reused by the add that follows (one YouTube request, not two)
 db = None
-DEFAULTS = {"export_dir": "", "per_source": 5, "notifications": True, "auto_check": True, "length": "medium"}
+DEFAULTS = {"export_dir": "", "per_source": 5, "notifications": True, "auto_check": True, "length": "medium", "start_with_windows": False}
 LENGTHS = {  # what the prompt asks for at each summary length
     "short": "a 2-3 sentence summary, 3 key learnings, and 2 suggestions",
     "medium": "a 3-5 sentence summary, the key learnings, and suggestions",
@@ -302,7 +303,21 @@ def notify_os(title, body):
         pass
 
 
-# ---------- settings: models folder, markdown export ----------
+# ---------- settings: start with Windows, models folder, markdown export ----------
+
+def start_with_windows(on):
+    """Add or remove the app in Windows' startup list; it then starts hidden in the tray.
+    shortcut: uninstalling leaves the entry behind (harmless, Windows skips a missing exe); remove it in the NSIS uninstaller if it bothers anyone."""
+    import winreg
+    if not getattr(sys, "frozen", False):
+        raise OSError("Only the installed app can start with Windows.")
+    app = Path(sys.executable).with_name("ytdigest.exe")  # the engine is installed next to the app
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as k:
+        if on:
+            winreg.SetValueEx(k, "YT Digest", 0, winreg.REG_SZ, f'"{app}" --tray')
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                winreg.DeleteValue(k, "YT Digest")
 
 def models_dir():
     """Where Ollama keeps models: the user's OLLAMA_MODELS setting, else its default."""
@@ -359,7 +374,12 @@ def change_models_dir(new, move):
 def md_name(v):
     d = v.get("upload_date") or ""
     name = f"{d[:4]}-{d[4:6]}-{d[6:]} - {v.get('channel') or ''} - {v.get('title') or v['id']}" if d else v.get("title") or v["id"]
-    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).strip(" .")[:150] + ".md"
+    return safe(name)[:150] + ".md"
+
+
+def safe(name):
+    """Drop characters Windows doesn't allow in file and folder names."""
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).strip(" .")
 
 
 def export_md(v):
@@ -372,9 +392,28 @@ def export_md(v):
     lines += ["", "## Try this", ""] + [f"- {x}" for x in ai["suggestions"]]
     if ai.get("partial"):
         lines += ["", "_Long video: this summary covers the first part only._"]
-    out = Path(setting("export_dir"))
-    out.mkdir(parents=True, exist_ok=True)
-    (out / md_name(v)).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # one folder per playlist (the first one it's in), else "Unsorted"; an older copy elsewhere is moved
+    out, name = Path(setting("export_dir")), md_name(v)
+    folder = out / (next((safe(x["name"]) for x in lists if v["id"] in x["video_ids"]), "") or "Unsorted")
+    for old in [out / name, *(d / name for d in out.glob("*") if d.is_dir() and d != folder)]:
+        if old.exists():
+            old.unlink()
+            if old.parent != out:
+                with contextlib.suppress(OSError):  # only succeeds once the folder is empty
+                    old.parent.rmdir()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def reexport(ids):
+    """Move these summaries' .md files after a playlist change."""
+    if setting("export_dir"):
+        for vid in ids:
+            if videos.get(vid, {}).get("ai"):
+                try:
+                    export_md(videos[vid])
+                except OSError as e:
+                    log(f"  Couldn't save the .md file: {e}")
 
 
 # ---------- refresh ----------
@@ -435,21 +474,27 @@ def check_source(src, api):
         v["has_transcript"], v["transcript"] = text is not None, text
         return v
 
-    # each video is ~4s of waiting on YouTube, so fetch a few at once (more risks YouTube rate limits)
-    with ThreadPoolExecutor(2) as pool:  # more at once trips YouTube's bot check
-        jobs = {pool.submit(fetch, vid): vid for vid in todo}
-        for job in as_completed(jobs):
-            try:
-                v = job.result()
-            except Exception as e:  # premieres, private videos, network blips: not saved, so retried later
-                log(f"  Skipped {jobs[job]}, will retry next time: {why(e)}")
-                continue
-            with LOCK:
-                videos[v["id"]] = v
-            if src["type"] == "video":
-                src["title"] = v["title"]
-            save(v)
-            log(f"  New: {v['title']}" + ("" if v["transcript"] else " (no transcript)"))
+    # long lists go in groups: summarizing a group spaces out the YouTube calls and the first summaries arrive sooner
+    for n in range(0, len(todo), BATCH):
+        if n:
+            saved = dict(progress)
+            summarize_pending()
+            progress.update(saved)
+        # each video is ~4s of waiting on YouTube, so fetch a few at once
+        with ThreadPoolExecutor(2) as pool:  # more at once trips YouTube's bot check
+            jobs = {pool.submit(fetch, vid): vid for vid in todo[n:n + BATCH]}
+            for job in as_completed(jobs):
+                try:
+                    v = job.result()
+                except Exception as e:  # premieres, private videos, network blips: not saved, so retried later
+                    log(f"  Skipped {jobs[job]}, will retry next time: {why(e)}")
+                    continue
+                with LOCK:
+                    videos[v["id"]] = v
+                if src["type"] == "video":
+                    src["title"] = v["title"]
+                save(v)
+                log(f"  New: {v['title']}" + ("" if v["transcript"] else " (no transcript)"))
     save()
 
 
@@ -687,6 +732,7 @@ class Handler(BaseHTTPRequestHandler):
             if op == "create" and body.get("video") in videos:
                 x["video_ids"].append(body["video"])
             save()
+            reexport(x["video_ids"] if op in ("rename", "delete") else [body.get("video")])
             return self.reply(200, x)
 
         if self.path == "/api/remove":
@@ -726,11 +772,16 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/settings":
             checks = {"per_source": lambda x: isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= 50,
                       "notifications": lambda x: isinstance(x, bool), "auto_check": lambda x: isinstance(x, bool),
-                      "length": lambda x: x in LENGTHS,
+                      "length": lambda x: x in LENGTHS, "start_with_windows": lambda x: isinstance(x, bool),
                       "export_dir": lambda x: isinstance(x, str) and (x == "" or Path(x).is_absolute())}
             for k, val in body.items():
                 if k not in checks or not checks[k](val):
                     return self.reply(400, {"error": f"Invalid value for {k}."})
+            if "start_with_windows" in body:
+                try:
+                    start_with_windows(body["start_with_windows"])
+                except OSError as e:
+                    return self.reply(400, {"error": str(e)})
             settings.update(body)
             save_settings()
             return self.reply(200, {"ok": True})
@@ -792,6 +843,11 @@ if __name__ == "__main__":
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)  # localhost only, any free port
     threading.Thread(target=exit_with_parent, daemon=True).start()
     print(f"READY {server.server_port} {TOKEN}", flush=True)
+    if out := setting("export_dir"):  # .md files saved before playlist folders existed get sorted into them
+        with contextlib.suppress(OSError):  # the folder's earlier name
+            (Path(out) / "No playlist").rename(Path(out) / "Unsorted")
+        loose = [v["id"] for v in videos.values() if v.get("ai") and (Path(out) / md_name(v)).exists()]
+        threading.Thread(target=reexport, args=(loose,), daemon=True).start()
     if setting("auto_check"):
         start_refresh()
     server.serve_forever()

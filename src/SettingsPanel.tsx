@@ -63,7 +63,7 @@ export function SettingsPanel() {
               if (p) save({ export_dir: p });
             }} />
           </Top>
-          <Hint>Each finished summary is also saved as a Markdown (.md) file you can open in Notepad, Obsidian, etc.</Hint>
+          <Hint>Each finished summary is also saved as a Markdown (.md) file you can open in Notepad, Obsidian, etc., in a folder named after its playlist, or "Unsorted".</Hint>
           <div className="path">{cfg.export_dir || "Off"}</div>
           {cfg.export_dir && (
             <div className="mt-2.5 flex flex-wrap gap-2">
@@ -92,6 +92,11 @@ export function SettingsPanel() {
         <Field>
           <Top><span>Check when the app opens</span>
             <Switch on={cfg.auto_check} label="Check when the app opens" onClick={() => save({ auto_check: !cfg.auto_check })} /></Top>
+        </Field>
+        <Field>
+          <Top><span>Start with Windows</span>
+            <Switch on={cfg.start_with_windows} label="Start with Windows" onClick={() => save({ start_with_windows: !cfg.start_with_windows })} /></Top>
+          <Hint>Opens hidden in the tray when you sign in. Closing the window also keeps it in the tray; quit from the tray icon's menu.</Hint>
         </Field>
 
         <H3>Notifications</H3>

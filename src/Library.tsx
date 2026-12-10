@@ -2,7 +2,7 @@ import { useId, useState, type CSSProperties, type FormEvent } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { act, type List, type Source, type Video } from "./api";
 import { useStore } from "./store";
-import { Icon, X } from "./ui";
+import { Bullet, Icon, UNSORTED, X, lineColor } from "./ui";
 import { Entry, Row, Section } from "./Sections";
 
 const HUES = [28, 200, 140, 330, 260, 90, 0, 170];
@@ -10,11 +10,12 @@ const hue = (s: string) => HUES[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) 
 const PLUS = "M12 5v14M5 12h14";
 const thumb = (id: string) => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
 
-function Avatar({ name, list, small }: { name: string; list?: boolean; small?: boolean }) {
+/** A creator's mark: a rounded square in a colour from its name (playlists are round line bullets). */
+function Avatar({ name, small }: { name: string; small?: boolean }) {
   return (
-    <span aria-hidden="true" style={list ? undefined : { background: `hsl(${hue(name)} 70% 62%)` }}
-      className={`grid flex-none place-items-center font-serif font-bold ${small ? "size-6 text-[0.8rem]" : "size-11 text-[1.3rem]"} ${list ? "rounded-md bg-raised text-accent" : "rounded-full text-[#111]"}`}>
-      {list ? "≡" : name.replace("@", "")[0].toUpperCase()}
+    <span aria-hidden="true" style={{ background: `hsl(${hue(name)} 55% 62%)` }}
+      className={`grid flex-none place-items-center rounded-md font-bold text-[#0e0f11] ${small ? "size-[22px] text-[0.72rem]" : "size-10 text-[1.1rem]"}`}>
+      {name.replace("@", "")[0].toUpperCase()}
     </span>
   );
 }
@@ -27,9 +28,10 @@ export function Library() {
   const [naming, setNaming] = useState(false);
   const creators = state.sources.filter(s => s.type === "creator");
   const item = (active: boolean) =>
-    `flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[0.88rem] ${active ? "bg-raised text-text" : "text-muted hover:bg-hover hover:text-text"}`;
+    `flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[0.88rem] transition-colors duration-150 ${active ? "bg-raised text-text" : "text-muted hover:bg-[#1c1f23] hover:text-text"}`;
+  const count = (n: number) => <span className="text-[0.78rem] text-faint">{n}</span>;
   const go = (v: string | null) => useStore.setState({ view: v });
-  const badge = (n: number) => !!n && <span className="rounded-full bg-accent px-1.5 text-[0.7rem] font-bold tabular-nums text-[#1a1405]">{n}</span>;
+  const badge = (n: number) => !!n && <span className="rounded-full bg-accent px-1.5 text-[0.7rem] font-bold text-[#1a1203]" aria-label={`${n} new`}>{n}</span>;
   const create = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const name = new FormData(e.currentTarget).get("name")?.toString().trim();
@@ -48,7 +50,7 @@ export function Library() {
       </button>
       <div>
         <div className="mb-1 flex items-center px-2.5">
-          <h3 className="flex-1 text-[0.78rem] font-semibold text-faint">Playlists</h3>
+          <h3 className="label flex-1">Playlists</h3>
           <button className="icon-btn size-6" aria-label="New playlist" title="New playlist" onClick={() => setNaming(true)}><Icon d={PLUS} size={14} /></button>
         </div>
         {naming && (
@@ -60,21 +62,26 @@ export function Library() {
         )}
         {state.lists.map(l => (
           <button key={l.id} className={item(view === l.id)} aria-current={view === l.id ? "page" : undefined} onClick={() => go(l.id)}>
-            <Avatar name={l.name} list small /><span className="min-w-0 flex-1 truncate">{l.name}</span>
-            {badge(offersOf(state.sources.filter(s => s.target === l.id)))}
+            <Bullet name={l.name} color={lineColor(state.lists, l.id)} /><span className="min-w-0 flex-1 truncate">{l.name}</span>
+            {badge(offersOf(state.sources.filter(s => s.target === l.id))) || count(l.video_ids.length)}
           </button>
         ))}
-        {!state.lists.length && !naming && <p className="px-2.5 text-[0.8rem] text-faint">Save summaries here with the + on any summary.</p>}
+        {unsorted(state).length > 0 && (
+          <button className={item(view === "unsorted")} aria-current={view === "unsorted" ? "page" : undefined} onClick={() => go("unsorted")}>
+            <Bullet name="Unsorted" color={UNSORTED} /><span className="min-w-0 flex-1 truncate">Unsorted</span>{count(unsorted(state).length)}
+          </button>
+        )}
+        {!state.lists.length && !naming && <p className="px-2.5 text-[0.8rem] text-faint">Make one with +, then file summaries into it from their + button.</p>}
       </div>
       <div>
-        <h3 className="mb-1 px-2.5 text-[0.78rem] font-semibold text-faint">Creators</h3>
+        <h3 className="label mb-1 px-2.5">Creators</h3>
         {creators.map(s => (
           <button key={s.url} className={item(view === s.url)} aria-current={view === s.url ? "page" : undefined} onClick={() => go(s.url)}>
             <Avatar name={s.title || s.url} small /><span className="min-w-0 flex-1 truncate">{s.title || "Reading channel…"}</span>
             {badge(s.offers?.length ?? 0)}
           </button>
         ))}
-        {!creators.length && <p className="px-2.5 text-[0.8rem] text-faint">Paste a channel link to follow a creator.</p>}
+        {!creators.length && <p className="px-2.5 text-[0.8rem] text-faint">Paste a channel link to follow a creator. Their new uploads ask before they're summarized.</p>}
       </div>
     </nav>
   );
@@ -97,11 +104,11 @@ export function Offers({ srcs }: { srcs: Source[] }) {
         <button className="btn btn-sm btn-primary" onClick={() => srcs.forEach(s => s.offers?.length && answer(s.url, "all", "summarize"))}>Summarize all</button>
       </span>}>
       {all.map(o => (
-        <div key={o.src.url + o.id} className="flex items-center gap-3.5 py-2.5">
-          <img src={thumb(o.id)} alt="" loading="lazy" className="aspect-video w-24 flex-none rounded bg-raised object-cover" />
+        <div key={o.src.url + o.id} className="flex items-center gap-4 border-b border-line py-3 last:border-0">
+          <img src={thumb(o.id)} alt="" loading="lazy" className="aspect-video w-[88px] flex-none rounded-md bg-raised object-cover" />
           <div className="min-w-0 flex-1">
             <b className="block truncate font-semibold">{o.title}</b>
-            <div className="text-[0.8rem] text-faint">New from {o.src.title || o.src.url}</div>
+            <div className="mt-0.5 text-[0.8rem] text-faint">New from {o.src.title || o.src.url}</div>
           </div>
           <button className="btn btn-sm" onClick={() => answer(o.src.url, o.id, "skip")}>Skip</button>
           <button className="btn btn-sm btn-primary" onClick={() => answer(o.src.url, o.id, "summarize")}>Summarize</button>
@@ -111,13 +118,13 @@ export function Offers({ srcs }: { srcs: Source[] }) {
   );
 }
 
-function Header({ name, sub, list, children }: { name: string; sub: string; list?: boolean; children?: React.ReactNode }) {
+function Header({ name, sub, color, children }: { name: string; sub: string; color?: string; children?: React.ReactNode }) {
   return (
     <header className="flex items-center gap-4 border-b border-line pb-5 pt-9">
-      <Avatar name={name} list={list} />
+      {color ? <Bullet name={name} color={color} size={40} /> : <Avatar name={name} />}
       <div className="min-w-0 flex-1">
-        <h2 className="truncate font-serif text-[1.7rem] font-bold leading-tight">{name}</h2>
-        <div className="text-[0.82rem] text-faint">{sub}</div>
+        <h2 className="truncate text-[1.6rem] font-semibold leading-tight">{name}</h2>
+        <div className="mt-0.5 text-[0.82rem] text-faint">{sub}</div>
       </div>
       {children}
     </header>
@@ -132,11 +139,27 @@ function VideoList({ vs, list, empty }: { vs: Video[]; list?: List; empty: strin
   if (!vs.length) return <div className="none mt-4">{empty}</div>;
   return <>
     {!!rest.length && <Section title="Not summarized yet" count={rest.length}>{rest.map(v => <Row key={v.id} v={v} />)}</Section>}
-    {!!done.length && <Section title="Summaries" count={done.length}><div className="mt-2">{done.map(v => <Entry key={v.id} v={v} list={list} />)}</div></Section>}
+    {!!done.length && <Section title="Summaries" count={done.length}><div>{done.map(v => <Entry key={v.id} v={v} list={list} />)}</div></Section>}
   </>;
 }
 
 /** One of your playlists: its summaries, and the YouTube playlist feeding it, if any. */
+/** Finished summaries that aren't in any playlist (the "Unsorted" export folder). */
+const unsorted = (s: { videos: Video[]; lists: List[] }) => {
+  const listed = new Set(s.lists.flatMap(l => l.video_ids));
+  return s.videos.filter(v => v.ai && !listed.has(v.id)).sort((a, b) => (b.done_at ?? 0) - (a.done_at ?? 0));
+};
+
+export function UnsortedPage() {
+  const vs = unsorted(useStore(s => s.state));
+  return (
+    <>
+      <Header name="Unsorted" color={UNSORTED} sub={plural(vs.length, "summary").replace("summarys", "summaries") + " not in a playlist yet"} />
+      <VideoList vs={vs} empty="Every summary is in a playlist." />
+    </>
+  );
+}
+
 export function ListPage({ list }: { list: List }) {
   const { state, load, showToast } = useStore();
   const [renaming, setRenaming] = useState(false);
@@ -163,10 +186,10 @@ export function ListPage({ list }: { list: List }) {
         <form onSubmit={rename} className="border-b border-line pb-5 pt-9">
           <input name="name" defaultValue={list.name} autoFocus aria-label="Playlist name" onBlur={e => e.currentTarget.form?.requestSubmit()}
             onKeyDown={e => e.key === "Escape" && setRenaming(false)}
-            className="w-full rounded-lg border border-accent/70 bg-surface px-3 py-1.5 font-serif text-[1.7rem] font-bold outline-none" />
+            className="w-full rounded-lg border border-accent/70 bg-surface px-3 py-1.5 text-[1.6rem] font-semibold outline-none" />
         </form>
       ) : (
-        <Header name={list.name} list sub={plural(vs.filter(v => v.ai).length, "summary").replace("summarys", "summaries")
+        <Header name={list.name} color={lineColor(state.lists, list.id)} sub={plural(vs.filter(v => v.ai).length, "summary").replace("summarys", "summaries")
           + (feeds.length ? ` · watching the YouTube playlist "${feeds[0].title}"` : "")}>
           {feeds.map(f => <button key={f.url} className="btn btn-sm" onClick={async () => {
             if (!(await ask(`Stop watching the YouTube playlist "${f.title}"? This playlist and its summaries stay.`, { title: "Stop watching", kind: "warning" }))) return;
@@ -234,12 +257,12 @@ export function PlaylistMenu({ v }: { v: Video }) {
     <>
       <button popoverTarget={id} style={{ anchorName: `--${id}` } as CSSProperties} className="icon-btn relative z-10"
         aria-label="Add to playlist" title="Add to playlist"><Icon d={PLUS} /></button>
-      <div id={id} popover="auto" style={pop} className="w-64 rounded-xl border border-line bg-raised p-2 text-[0.88rem] text-text shadow-[0_8px_24px_rgb(0_0_0/.45)]">
-        <div className="px-2 pb-1.5 pt-1 text-[0.78rem] font-semibold text-faint">Add to playlist</div>
+      <div id={id} popover="auto" style={pop} className="w-64 rounded-xl border border-[#2c3035] bg-raised p-2 text-[0.88rem] text-text shadow-[0_12px_32px_rgb(0_0_0/.5)]">
+        <div className="label px-2 pb-1.5 pt-1">File into playlist</div>
         {state.lists.map(l => (
           <label key={l.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-hover">
             <input type="checkbox" checked={l.video_ids.includes(v.id)} onChange={() => toggle(l)} className="accent-accent" />
-            <span className="truncate">{l.name}</span>
+            <Bullet name={l.name} color={lineColor(state.lists, l.id)} size={18} /><span className="truncate">{l.name}</span>
           </label>
         ))}
         <form onSubmit={create} className="mt-1 px-1">
@@ -260,7 +283,7 @@ export function OfferCards() {
   const review = (s: Source) => { dismiss(s.url); useStore.setState({ view: s.type === "creator" ? s.url : s.target ?? null }); };
   return <>
     {srcs.map(s => (
-      <div key={s.url} className="flex animate-notein items-start gap-3 rounded-[10px] border border-l-[3px] border-[#3a3a36] border-l-accent bg-raised py-3 pl-3.5 pr-2 shadow-[0_8px_24px_rgb(0_0_0/.45)]">
+      <div key={s.url} className="flex animate-notein items-start gap-3 rounded-xl border border-accent/40 bg-raised py-3 pl-3.5 pr-2 shadow-[0_12px_32px_rgb(0_0_0/.5)]">
         <div className="min-w-0 flex-1">
           <small className="text-[0.72rem] font-bold text-accent">{plural(s.offers!.length, "new video")} · {s.title}</small>
           {s.offers!.slice(0, 3).map(o => <div key={o.id} className="truncate leading-snug">{o.title}</div>)}

@@ -50,10 +50,32 @@ export function Drawer({ open, onClose, label, title, full, children }:
     <dialog ref={ref} aria-label={label} onClose={onClose} onClick={e => e.target === ref.current && onClose()}
       className={`m-0 h-screen max-h-screen p-0 ${full ? "w-screen max-w-none" : "ml-auto w-[min(560px,92vw)] border-l border-line open:animate-slide"}`}>
       <div className={`sticky top-0 flex justify-end bg-surface p-2.5 ${full ? "mx-auto max-w-[720px] pt-8" : ""}`}>
-        {title && <h2 className={full ? "ml-3.5 mr-auto self-center font-serif text-[1.7rem] font-bold" : "ml-4 mr-auto self-center text-[1.1rem] font-bold"}>{title}</h2>}
+        {title && <h2 className={full ? "ml-3.5 mr-auto self-center text-[1.6rem] font-semibold" : "ml-4 mr-auto self-center text-[1.1rem] font-bold"}>{title}</h2>}
         <button className="icon-btn" onClick={onClose} aria-label={`Close ${label.toLowerCase()}`}><Icon d={X} size={20} /></button>
       </div>
       <div className={`px-6 pb-8 ${full ? "mx-auto max-w-[720px]" : ""}`}>{children}</div>
     </dialog>
   );
+}
+
+/** Transit-line colours: each playlist owns one, in creation order; Unsorted is grey. */
+const LINES = ["#ffb000", "#2fa86f", "#4a8be0", "#e5534b", "#18a7a7", "#f0812f", "#d6519f", "#b08657"];
+export const UNSORTED = "#5f646b";
+export const lineColor = (lists: { id: string }[], id: string) => LINES[Math.max(0, lists.findIndex(l => l.id === id)) % LINES.length];
+const initials = (name: string) => (name.match(/[\p{L}\p{N}]+/gu) ?? ["?"]).slice(0, 2).map(w => w[0]).join("").toUpperCase();
+
+/** A playlist's line bullet: its colour and initials, like a metro line sign. */
+export function Bullet({ name, color, size = 22, title }: { name: string; color: string; size?: number; title?: string }) {
+  return (
+    <span title={title} aria-hidden={title ? undefined : true} style={{ background: color, width: size, height: size, fontSize: size * 0.42 }}
+      className="inline-grid flex-none place-items-center rounded-full font-bold leading-none tracking-tight text-[#0e0f11]">
+      {initials(name)}
+    </span>
+  );
+}
+
+/** "6 h 12 min" for totals; "9 min" under an hour. */
+export function hours(s: number) {
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? `${h} h ${m} min` : `${m} min`;
 }

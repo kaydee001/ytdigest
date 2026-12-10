@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { invoke } from "@tauri-apps/api/core";
 import { act, get, type AppState, type Health, type Model, type Settings, type Video } from "./api";
 
 type Store = {
@@ -37,8 +38,9 @@ export const useStore = create<Store>((set, getS) => ({
     const offered = new Set(prev.sources.flatMap(s => (s.offers ?? []).map(o => s.url + " " + o.id)));
     const asking = state.sources.filter(s => s.offers?.some(o => !offered.has(s.url + " " + o.id))).map(s => s.url);
     loaded = true;
-    set(s => ({ state, notes: [...fresh, ...s.notes], offerNotes: [...new Set([...asking, ...s.offerNotes])] }));
+    set(s => ({ state, notes: [...fresh, ...s.notes].slice(0, 3), offerNotes: [...new Set([...asking, ...s.offerNotes])] }));
     if (prev.running && !state.running) getS().showToast("All caught up");
+    invoke("set_status", { text: trayText(state) });
     clearTimeout(timer);
     if (state.running) timer = window.setTimeout(() => getS().load(), 1000);
   },
@@ -79,3 +81,10 @@ export const useStore = create<Store>((set, getS) => ({
     set({ detail: { ...v, new: false } });
   },
 }));
+
+/** Hover text for the tray icon. */
+function trayText({ running, progress: p, sources }: AppState) {
+  const offers = sources.reduce((n, s) => n + (s.offers?.length ?? 0), 0);
+  const work = !running ? "All caught up" : p.phase === "summarizing" ? `Summarizing ${p.step + 1} of ${p.steps}` : "Checking links";
+  return `YT Digest · ${work}` + (offers ? ` · ${offers} new waiting` : "");
+}

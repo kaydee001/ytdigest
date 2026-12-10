@@ -19,7 +19,7 @@ export type Gpu = { temp: number; util: number; mem_used: number; mem_total: num
 export type Health = { ollama: "ready" | "nomodel" | "off"; model: string; gpu: Gpu | null; warnings: string[] };
 export type Model = { name: string; size_gb: number; params?: string; recommended: boolean; fits: boolean };
 export type Settings = {
-  export_dir: string; per_source: number; notifications: boolean; auto_check: boolean; length: "short" | "medium" | "detailed";
+  export_dir: string; per_source: number; notifications: boolean; auto_check: boolean; start_with_windows: boolean; length: "short" | "medium" | "detailed";
   models_dir: string; models_gb: number; move: { running: boolean; msg: string };
 };
 

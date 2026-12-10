@@ -60,10 +60,16 @@ with tempfile.TemporaryDirectory() as tmp:
     app.settings["export_dir"] = tmp
     app.export_md({"id": "abc", "title": 'Q: "Why?" / A', "channel": "Ch", "upload_date": "20261201",
                    "ai": {"summary": "S.", "learnings": ["L1", "L2"], "suggestions": ["T1"]}})
-    (md,) = Path(tmp).glob("*.md")
+    (md,) = Path(tmp).glob("*/*.md")
     text = md.read_text(encoding="utf-8")
-    assert md.name == "2026-12-01 - Ch - Q Why  A.md", md.name
+    assert md.name == "2026-12-01 - Ch - Q Why  A.md" and md.parent.name == "Unsorted", md
     assert "## Summary\n\nS." in text and "1. L1\n2. L2" in text and "- T1" in text
+    # in a playlist: moved to that playlist's folder, and the emptied old folder goes
+    app.lists.append({"id": "L", "name": "Faves?", "video_ids": ["abc"]})
+    app.export_md({"id": "abc", "title": 'Q: "Why?" / A', "channel": "Ch", "upload_date": "20261201",
+                   "ai": {"summary": "S.", "learnings": [], "suggestions": []}})
+    assert [p.relative_to(tmp).as_posix() for p in Path(tmp).rglob("*")] == ["Faves", "Faves/" + md.name]
+    app.lists.clear()
     del app.settings["export_dir"]
 
 # SQLite: what's saved comes back after a restart; removed videos and settings stay gone
@@ -166,5 +172,13 @@ with tempfile.TemporaryDirectory() as tmp:
     # deleting a playlist keeps its summaries and stops watching the YouTube playlist that fed it
     call("/api/lists", {"op": "delete", "id": faves["id"]})
     assert len(app.lists) == 1 and "p5" in app.videos and not any(s["url"] == pl for s in app.sources)
+    # a long list is fetched in groups, with summaries done between groups
+    order = []
+    app.metadata = lambda vid: (order.append(vid), {"title": vid})[1]
+    app.summarize_pending = lambda: order.append("sum")
+    app.BATCH = 2
+    app.previews["u"] = ("C", [])
+    app.check_source({"url": "u", "type": "channel", "baseline": [], "approved": ["b1", "b2", "b3"]}, None)
+    assert order[2] == "sum" and order[3] == "b3" and sorted(order[:2]) == ["b1", "b2"], order
     srv.shutdown(); app.db.close()
 print("ok")

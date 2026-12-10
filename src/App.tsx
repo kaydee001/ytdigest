@@ -1,14 +1,18 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { act, connect, get, post, type Settings } from "./api";
 import { useStore } from "./store";
 import { Icon, Switch, X } from "./ui";
-import { Sections } from "./Sections";
-import { CreatorPage, Library, ListPage, OfferCards } from "./Library";
+import { ProgressBar, Sections } from "./Sections";
+import { CreatorPage, Library, ListPage, OfferCards, UnsortedPage } from "./Library";
 import { Detail } from "./Detail";
 import { SettingsPanel } from "./SettingsPanel";
 
 const GEAR = "M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z";
+
+const MINI = getCurrentWindow().label === "mini";  // the small paste box opened from the tray icon
 
 export default function App() {
   const [status, setStatus] = useState<"starting" | "ready" | string>("starting");
@@ -18,8 +22,10 @@ export default function App() {
       setStatus("ready");
       const s = useStore.getState();
       s.load();
+      if (MINI) return;
       s.checkHealth();
-      health = window.setInterval(() => useStore.getState().checkHealth(), 5000);
+      // also reloads, so the tray's hover text follows work started from the paste box
+      health = window.setInterval(() => { useStore.getState().checkHealth(); useStore.getState().load(); }, 5000);
     }, e => setStatus(String(e)));
     return () => clearInterval(health);
   }, []);
@@ -32,6 +38,7 @@ export default function App() {
       </div>
     );
 
+  if (MINI) return <Mini />;
   return (
     <>
       <Sidebar />
@@ -44,15 +51,31 @@ export default function App() {
   );
 }
 
+/** J / K step through the summaries on the page, Enter opens one (skipped while typing or in a dialog). */
+function useRowKeys() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== "j" && e.key !== "k") || e.ctrlKey || e.metaKey || e.altKey) return;
+      if ((e.target as HTMLElement).closest("input, textarea, select, dialog[open]")) return;
+      const rows = [...document.querySelectorAll<HTMLElement>("[data-row] h3 button")];
+      const i = rows.indexOf(document.activeElement as HTMLElement);
+      rows[i < 0 ? 0 : Math.min(rows.length - 1, Math.max(0, i + (e.key === "j" ? 1 : -1)))]?.focus();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
+}
+
 function Main() {
+  useRowKeys();
   const view = useStore(s => s.view);
   const list = useStore(s => s.state.lists.find(x => x.id === s.view));
   const src = useStore(s => s.state.sources.find(x => x.url === s.view && x.type === "creator"));
   useEffect(() => { window.scrollTo(0, 0); }, [view]);
   return (
-    <main className="ml-72">
-      <div className="mx-auto max-w-[800px] px-8 pb-20">
-        {list ? <ListPage list={list} /> : src ? <CreatorPage src={src} /> : <><AddForm /><Sections /></>}
+    <main className="ml-64">
+      <div className="mx-auto max-w-[960px] px-10 pb-20">
+        {list ? <ListPage list={list} /> : src ? <CreatorPage src={src} /> : view === "unsorted" ? <UnsortedPage /> : <><AddForm /><Sections /></>}
       </div>
     </main>
   );
@@ -68,14 +91,14 @@ function Sidebar() {
     setClicked(false);
   };
   return (
-    <aside className="fixed inset-y-0 left-0 flex w-72 flex-col gap-6 overflow-y-auto border-r border-line bg-surface px-5 pb-5 pt-8">
-      <div>
-        <div className="text-[0.8rem] text-faint">
+    <aside className="fixed inset-y-0 left-0 flex w-64 flex-col gap-5 overflow-y-auto border-r border-line bg-rail px-4 pb-4 pt-7 [scrollbar-width:thin]">
+      <div className="px-1">
+        <h1 className="flex items-center gap-2.5 text-[1.25rem] font-bold leading-tight">
+          <i className="size-2.5 rounded-full bg-accent" aria-hidden="true" />YT Digest
+        </h1>
+        <div className="mt-0.5 pl-5 text-[0.78rem] text-faint">
           {new Date().toLocaleDateString("en", { weekday: "long", day: "numeric", month: "long" })}
         </div>
-        <h1 className="flex items-center gap-2.5 font-serif text-[1.7rem] font-bold leading-tight">
-          <i className="size-3 rounded-[3px] bg-accent" aria-hidden="true" />YT Digest
-        </h1>
       </div>
       <button className="btn justify-center" onClick={refresh} disabled={running || clicked}>
         {running && <span className="spin" />}{running ? "Working…" : "Check for updates"}
@@ -128,10 +151,11 @@ function SysBar() {
   const g = health?.gpu;
   const list = models?.models ?? [];
   const current = models?.current;
+  const rec = list.find(m => m.recommended);
 
   return (
     <>
-      <div className="grid gap-3 border-y border-line py-4 text-[0.82rem]">
+      <div className="grid gap-2.5 border-t border-line pt-4 text-[0.82rem]">
         <div className="flex items-center justify-between gap-2">
         <span role="status" title={tip} className={`inline-flex items-center gap-2 whitespace-nowrap ${h === "ready" ? "text-muted" : "text-text"}`}>
           <span className={`size-2 rounded-full ${h === "ready" ? "bg-ok shadow-[0_0_0_3px_rgb(76_195_138/.18)]" : h ? "bg-err shadow-[0_0_0_3px_rgb(255_107_94/.18)]" : "bg-faint"}`} />
@@ -154,6 +178,11 @@ function SysBar() {
             {models && !list.some(m => m.name === current) && <option value={current}>{current} (not installed)</option>}
           </select>
         </label>
+        {rec && rec.name !== current && (
+          <button className="btn btn-sm justify-self-start" onClick={() => pickModel(rec.name)}>
+            Use {rec.name}, best for your GPU
+          </button>
+        )}
         {g && (
           <span className={`text-[0.78rem] tabular-nums ${g.temp >= 80 ? "text-err" : "text-faint"}`}>
             GPU {g.temp}°C · {g.util}% · {(g.mem_used / 1024).toFixed(1)}/{(g.mem_total / 1024).toFixed(1)} GB
@@ -161,12 +190,11 @@ function SysBar() {
         )}
       </div>
       {!!health?.warnings.length && (
-        <div role="status" className="-mt-3 grid gap-1.5">
+        <div role="status" className="-mt-2 grid gap-1.5">
           {health.warnings.map(w => (
-            <div key={w} className="flex items-start gap-2.5 rounded-[10px] border border-accent/35 bg-accent/8 px-3.5 py-2 text-[0.85rem] text-[#f3dfb8]">
-              <span aria-hidden="true" className="mt-px grid size-[18px] flex-none place-items-center rounded-full bg-accent text-xs font-extrabold text-[#1a1405]">!</span>
-              {w}
-            </div>
+            <p key={w} className="flex items-start gap-2 text-[0.78rem] leading-snug text-[#f1d9a6]">
+              <span aria-hidden="true" className="mt-[3px] size-2 flex-none rounded-full bg-accent" />{w}
+            </p>
           ))}
         </div>
       )}
@@ -176,7 +204,41 @@ function SysBar() {
 
 type Preview = { url: string; name: string; count: number };
 
-function AddForm() {
+function Mini() {
+  const { state } = useStore();
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let last = 0;  // only on height changes: resizing the window must not feed back into this
+    const fit = new ResizeObserver(() => {
+      const h = Math.min(box.current!.offsetHeight, 560);
+      if (h !== last) invoke("fit_mini", { height: (last = h) });
+    });
+    fit.observe(box.current!);
+    return () => fit.disconnect();
+  }, []);
+  useEffect(() => {
+    const un = getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) useStore.getState().load(); });
+    const hide = () => invoke("hide_mini");
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") hide(); };
+    addEventListener("keydown", esc);
+    addEventListener("blur", hide);
+    document.documentElement.style.scrollbarGutter = "auto";  // the main window's reserved scrollbar strip isn't wanted here
+    return () => { un.then(f => f()); removeEventListener("keydown", esc); removeEventListener("blur", hide); };
+  }, []);
+  const offers = state.sources.reduce((n, s) => n + (s.offers?.length ?? 0), 0);
+  return (
+    <div ref={box} className="max-h-[560px] overflow-y-auto border border-line p-4">
+      <AddForm compact />
+      <ProgressBar />
+      {!state.running && <p className="mt-3 text-[0.85rem] text-muted">All caught up.</p>}
+      {offers > 0 && <p className="mt-1 text-[0.85rem] text-accent">{offers} new video{offers > 1 ? "s" : ""} waiting for you to choose.</p>}
+      <button className="btn btn-sm mt-3" onClick={() => invoke("open_main")}>Open YT Digest</button>
+      <Toast />
+    </div>
+  );
+}
+
+function AddForm({ compact = false }) {
   const [url, setUrl] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -208,14 +270,14 @@ function AddForm() {
     } finally { setBusy(false); }
   };
   return (
-    <form onSubmit={submit} className="pt-9">
+    <form onSubmit={submit} className={compact ? "" : "pt-8"}>
       <div className="flex items-center gap-2 rounded-xl border border-line bg-surface p-1.5 pl-4 focus-within:border-accent/70">
         <input value={url} onChange={e => { setUrl(e.target.value); setPl(null); }} placeholder="Paste a YouTube video, playlist or creator link"
           aria-label="YouTube link" autoComplete="off" spellCheck={false}
           className="min-w-0 flex-1 bg-transparent py-1.5 outline-none placeholder:text-faint" />
         <button className="btn btn-primary" disabled={busy || !!pl}>{busy && <span className="spin" />}Add</button>
       </div>
-      <p className="mt-2 px-1 text-[0.8rem] text-faint">
+      <p hidden={compact} className="mt-2 px-1 text-[0.8rem] text-faint">
         Videos are summarized right away. Creators and playlists you add are followed: their new uploads ask before they're summarized.
       </p>
       {err && <div role="alert" className="mt-2 px-1 text-[0.85rem] text-err">{err}</div>}
@@ -244,7 +306,7 @@ function PlaylistSetup({ pl, onCancel, onDone }: { pl: Preview & { latest: numbe
   const opt = "flex items-center gap-2.5 py-1";
   return (
     <div className="card mt-3 grid gap-4 p-4 text-[0.9rem]">
-      <div><b className="font-serif text-[1.15rem]">{pl.name}</b> <span className="text-faint">· {pl.count} videos</span></div>
+      <div><b className="text-[1.1rem] font-semibold">{pl.name}</b> <span className="text-faint">· {pl.count} videos</span></div>
       <fieldset className="grid gap-1">
         <legend className="mb-1 text-[0.8rem] font-semibold text-faint">Summarize</legend>
         <label className={opt}><input type="radio" checked={all} onChange={() => setAll(true)} className="accent-accent" />All {pl.count} videos</label>
@@ -289,7 +351,7 @@ function Notes() {
         <div key={v.id} role="button" tabIndex={0}
           onClick={() => { dismiss(v.id); openDetail(state.videos.find(y => y.id === v.id) ?? v); }}
           onKeyDown={e => { if (e.key === "Enter") { dismiss(v.id); openDetail(state.videos.find(y => y.id === v.id) ?? v); } }}
-          className="flex animate-notein cursor-pointer items-start gap-3 rounded-[10px] border border-l-[3px] border-[#3a3a36] border-l-accent bg-raised py-3 pl-3.5 pr-2 shadow-[0_8px_24px_rgb(0_0_0/.45)] hover:border-[#4a4a45] hover:border-l-accent">
+          className="flex animate-notein cursor-pointer items-start gap-3 rounded-xl border border-[#2c3035] bg-raised py-3 pl-3.5 pr-2 shadow-[0_12px_32px_rgb(0_0_0/.5)] transition-colors duration-150 hover:border-[#3a3f45]">
           <div className="min-w-0 flex-1">
             <small className="text-[0.72rem] font-bold text-accent">Summary ready</small>
             <b className="my-0.5 line-clamp-2 leading-snug">{v.title || v.id}</b>

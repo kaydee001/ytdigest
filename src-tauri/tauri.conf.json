@@ -17,6 +17,20 @@
         "height": 820,
         "minWidth": 760,
         "minHeight": 520,
+        "backgroundColor": "#111110",
+        "label": "main",
+        "visible": false
+      },
+      {
+        "label": "mini",
+        "title": "YT Digest",
+        "width": 440,
+        "height": 170,
+        "visible": false,
+        "decorations": false,
+        "resizable": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
         "backgroundColor": "#111110"
       }
     ],
@@ -27,8 +41,12 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
-    "externalBin": ["binaries/ytdigest-engine"],
+    "targets": [
+      "nsis"
+    ],
+    "externalBin": [
+      "binaries/ytdigest-engine"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
